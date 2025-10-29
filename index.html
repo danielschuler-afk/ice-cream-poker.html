@@ -1,0 +1,1178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multiplayer Ice Cream Poker</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Firebase Imports for Real-Time Multiplayer -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, getDoc, collection, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+
+        // Global variables MUST be initialized on the window object for access by non-module scripts
+        window.initializeApp = initializeApp;
+        window.getAuth = getAuth;
+        window.signInAnonymously = signInAnonymously;
+        window.signInWithCustomToken = signInWithCustomToken;
+        window.getFirestore = getFirestore;
+        window.doc = doc;
+        window.setDoc = setDoc;
+        window.onSnapshot = onSnapshot;
+        window.getDoc = getDoc;
+        window.collection = collection;
+        window.updateDoc = updateDoc;
+       
+        // Debugging Firestore
+        setLogLevel('Debug');
+    </script>
+    <style>
+        /* Custom styles for the ice cream parlor theme */
+        :root {
+            --color-vanilla: #FFFBF5;
+            --color-strawberry: #FFDDE2;
+            --color-chocolate: #4C3C3C;
+            --color-mint: #E0F2F1;
+            --color-cherry: #E53935;
+            --color-caramel: #FFCC80;
+        }
+
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background: linear-gradient(135deg, var(--color-strawberry) 0%, var(--color-vanilla) 50%, var(--color-mint) 100%);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 2rem;
+        }
+
+
+        .card {
+            width: 90px;
+            height: 135px;
+            perspective: 1000px;
+            transition: transform 0.6s;
+            transform-style: preserve-3d;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+            position: relative;
+        }
+
+
+        .card-inner {
+            width: 100%;
+            height: 100%;
+            transition: transform 0.6s;
+            transform-style: preserve-3d;
+        }
+
+
+        .card.flipped .card-inner {
+            transform: rotateY(180deg);
+        }
+
+
+        .card-face {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            -webkit-backface-visibility: hidden;
+            backface-visibility: hidden;
+            border-radius: 8px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: space-between;
+            padding: 6px;
+            border: 3px solid var(--color-chocolate);
+        }
+
+
+        .card-back {
+            background-color: var(--color-chocolate);
+            background-image: repeating-linear-gradient(
+                45deg, var(--color-strawberry) 0, var(--color-strawberry) 8px,
+                var(--color-mint) 8px, var(--color-mint) 16px
+            );
+            transform: rotateY(0deg);
+        }
+
+
+        .card-front {
+            background-color: white;
+            transform: rotateY(180deg);
+        }
+
+
+        .suit-diamond, .suit-heart { color: var(--color-cherry); }
+        .suit-spade, .suit-club { color: var(--color-chocolate); }
+
+
+        .rank-text { font-size: 1.2rem; font-weight: bold; line-height: 1; }
+        .suit-text { font-size: 0.6rem; font-weight: 500; text-align: center; }
+
+
+        .sundae-title {
+            text-shadow: 3px 3px 0px var(--color-cherry),
+                         -3px -3px 0px var(--color-mint);
+        }
+
+
+        .player-hand-container {
+            border: 2px dashed var(--color-chocolate);
+            background-color: var(--color-vanilla);
+            padding: 10px;
+            border-radius: 12px;
+        }
+       
+        /* Responsive adjustments */
+        @media (max-width: 640px) {
+            .card {
+                width: 60px;
+                height: 90px;
+            }
+            .rank-text { font-size: 0.8rem; }
+            .suit-text { font-size: 0.5rem; }
+            .sundae-title { font-size: 2.5rem; }
+            #community-cards-container .card {
+                width: 65px;
+                height: 100px;
+            }
+        }
+    </style>
+</head>
+<body class="p-4 sm:p-8">
+
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'vanilla': '#FFFBF5',
+                        'strawberry': '#FFDDE2',
+                        'chocolate': '#4C3C3C',
+                        'mint': '#E0F2F1',
+                        'cherry': '#E53935',
+                        'caramel': '#FFCC80',
+                    }
+                }
+            }
+        }
+    </script>
+
+
+    <h1 class="sundae-title text-5xl sm:text-6xl font-extrabold text-chocolate text-center mb-6">
+        Ice Cream Poker (Hold 'Em) 🍦
+    </h1>
+    <p class="text-xl text-chocolate/80 mb-8 text-center max-w-lg">
+        Build your Sundae with 2 Hole Scoops and 5 Community Ingredients!
+    </p>
+
+
+    <!-- 1. Setup Container (Initial View) -->
+    <div id="setup-container" class="bg-white p-6 rounded-xl shadow-lg w-full max-w-lg mx-auto space-y-4">
+        <h3 class="text-xl font-semibold text-chocolate">Lobby Setup</h3>
+       
+        <!-- User ID and Auth Status Display -->
+        <div class="text-xs text-gray-500 border-b pb-2">
+            Auth Status: <span id="auth-status" class="font-semibold text-orange-500">Initializing...</span><br>
+            Your User ID: <span id="user-id-display" class="break-all font-mono text-xs">Loading...</span>
+        </div>
+
+
+        <div>
+            <label for="user-name-input" class="block text-sm font-medium text-gray-700">Ice Cream Name</label>
+            <input type="text" id="user-name-input" placeholder="e.g., ScoopMaster" maxlength="20" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm p-2 border">
+        </div>
+
+
+        <div>
+            <label for="game-id-input" class="block text-sm font-medium text-gray-700">4-Letter Game ID</label>
+            <input type="text" id="game-id-input" placeholder="e.g., ICET" maxlength="4" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm p-2 border uppercase">
+        </div>
+
+
+        <div class="flex space-x-4">
+            <button onclick="createGame()" class="flex-1 bg-cherry hover:bg-red-700 text-white font-bold py-2 px-4 rounded-lg transition shadow-md">
+                Create Game 👑
+            </button>
+            <button onclick="joinGame()" class="flex-1 bg-mint hover:bg-green-600 text-chocolate font-bold py-2 px-4 rounded-lg transition shadow-md">
+                Join Game
+            </button>
+        </div>
+    </div>
+
+
+    <!-- 2. Game Container (In-Game View, Initially Hidden) -->
+    <div id="game-container" class="hidden w-full max-w-5xl mx-auto mt-8 space-y-6">
+       
+        <!-- Game Status and Controls -->
+        <div class="bg-vanilla p-4 rounded-xl shadow-lg">
+            <h3 class="text-xl font-bold text-chocolate mb-2">Game: <span id="current-game-id" class="text-cherry"></span></h3>
+            <div id="status-message" class="text-center font-semibold p-2 rounded-lg bg-mint/50 text-chocolate">Lobby is ready.</div>
+           
+            <div class="flex justify-center mt-4 space-x-4">
+                <!-- DRAW BUTTON IS NOW DYNAMICALLY CONTROLLED BY JS -->
+                <button id="draw-button" onclick="handleHostAction()" class="bg-cherry hover:bg-red-700 text-white font-bold py-3 px-6 rounded-full transition shadow-lg hidden" disabled>
+                    Host Action
+                </button>
+                <button id="reset-button" onclick="resetGame()" class="bg-caramel hover:bg-orange-600 text-chocolate font-bold py-3 px-6 rounded-full transition shadow-lg hidden">
+                    Start New Round
+                </button>
+            </div>
+        </div>
+
+
+        <!-- Community Cards (The Cone) -->
+        <div class="bg-white p-4 rounded-xl shadow-lg border-2 border-dashed border-chocolate/50">
+            <h4 class="text-lg font-bold text-chocolate text-center mb-3">Community Ingredients (The Cone)</h4>
+            <div id="community-cards-container" class="flex justify-center gap-3">
+                <!-- Community cards will be rendered here -->
+            </div>
+        </div>
+       
+        <!-- Players' Hands Area -->
+        <div id="players-container" class="grid gap-4 w-full">
+            <!-- Player cards will be rendered here -->
+        </div>
+
+
+    </div>
+
+
+    <!-- Global Variables and Logic -->
+    <script>
+        const RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
+        const SUITS = ['Club', 'Diamond', 'Heart', 'Spade'];
+        const RANK_LABELS = {
+            'A': 'Very Vanilla (Base)', 'K': 'Choc. Fudge (Base)', 'Q': 'Strawberry Swirl (Base)', 'J': 'Mint Chip (Base)',
+            '10': 'Hot Fudge Sauce', '9': 'Caramel Sauce', '8': 'Whipped Cream', '7': 'Cherries',
+            '6': 'Sprinkles', '5': 'Waffle Cone Bits', '4': 'Nuts', '3': 'Marshmallow Cream', '2': 'Chocolate Chips'
+        };
+        const SUIT_SYMBOLS = { 'Club': '♣️', 'Diamond': '♦️', 'Heart': '♥️', 'Spade': '♠️' };
+        const SUIT_COLORS = { 'Diamond': 'suit-diamond', 'Heart': 'suit-heart', 'Spade': 'suit-spade', 'Club': 'suit-club' };
+
+
+        const HAND_RANKINGS = [
+            { name: 'The Legendary Scoop', poker: 'Five of a Kind', rank: 0 },
+            { name: 'The Rainbow Cascade', poker: 'Straight Flush', rank: 1 },
+            { name: 'The Supreme Quad', poker: 'Four of a Kind', rank: 2 },
+            { name: 'The Perfect Pairing', poker: 'Full House', rank: 3 },
+            { name: 'Monochromatic Delight', poker: 'Flush', rank: 4 },
+            { name: 'The Balanced Blend', poker: 'Straight', rank: 5 },
+            { name: 'The Triple Threat', poker: 'Three of a Kind', rank: 6 },
+            { name: 'The Double Dip', poker: 'Two Pair', rank: 7 },
+            { name: 'The Simple Pleasure', poker: 'Pair', rank: 8 },
+            { name: 'The Meltdown', poker: 'High Card', rank: 9 }
+        ];
+       
+        // Map to determine how many community cards to show at each stage
+        const COMMUNITY_CARD_COUNT_BY_STAGE = {
+            'lobby': 0,
+            'flop': 3,
+            'turn': 4,
+            'river': 5,
+            'finished': 5
+        };
+
+
+        // Hold 'Em Constants
+        const COMMUNITY_CARD_COUNT = 5;
+        const PLAYER_HAND_COUNT = 2; // Hole cards
+        const FINAL_HAND_SIZE = 5; // Best hand size
+
+
+        // Firebase / Game State
+        let db = null;
+        let auth = null;
+        let userId = '';
+        let gameId = '';
+        let userName = '';
+        let unsubscribe = null; // For the real-time listener
+        const MAX_PLAYERS = 12;
+
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+
+
+        // DOM Elements (Declared globally, assigned on DOMContentLoaded)
+        let setupContainer;
+        let gameContainer;
+        let playersContainer;
+        let statusMessage;
+        let gameIdInput;
+        let userNameInput;
+        let drawButton;
+        let resetButton;
+        let authStatusDisplay;
+        let userIdDisplay;
+        let currentGameIdDisplay;
+        // NEW: Community cards container
+        let communityCardsContainer;
+
+
+        // --- CORE POKER HAND LOGIC (5-Card Evaluation) ---
+
+
+        /**
+         * Converts rank string ('2'-'A') to a numeric value (0-12) for sorting/sequence checking.
+         */
+        function getRankValue(rank) {
+            return RANKS.indexOf(rank);
+        }
+
+
+        /**
+         * Generates all combinations of size k from an array. (Used to check 5-card hands from 7 total cards)
+         */
+        function combinations(arr, k) {
+            if (k === 0) return [[]];
+            if (arr.length === 0 || k > arr.length) return [];
+           
+            const first = arr[0];
+            const rest = arr.slice(1);
+           
+            const withFirst = combinations(rest, k - 1).map(combo => [first, ...combo]);
+            const withoutFirst = combinations(rest, k);
+           
+            return [...withFirst, ...withoutFirst];
+        }
+
+
+        /**
+         * Evaluates a **5-card hand** (the original poker logic, now a helper function).
+         * @param {Array<Object>} hand - The 5 card objects.
+         * @returns {Object} The matching HAND_RANKINGS entry PLUS the 5 sorted numeric rank values.
+         */
+        function evaluateFiveCardHand(hand) {
+            // Ensure ranks are unique before sorting for straight check (needed if called on subset of 7 cards with duplicates)
+            const uniqueRanks = Array.from(new Set(hand.map(c => c.value))).sort((a, b) => a - b);
+            const ranks = hand.map(c => c.value).sort((a, b) => a - b);
+            const suits = hand.map(c => c.suit);
+
+
+            // 1. Group by Rank
+            const rankCounts = {};
+            ranks.forEach(rank => { rankCounts[rank] = (rankCounts[rank] || 0) + 1; });
+            const counts = Object.values(rankCounts).sort((a, b) => b - a);
+           
+            // 2. Check for Flush (all same suit)
+            const isFlush = suits.every(suit => suit === suits[0]);
+
+
+            // 3. Check for Straight (sequential ranks) - Must use unique ranks for sequence check
+            let isStraight = false;
+            let straightRanks = uniqueRanks;
+
+
+            if (straightRanks.length >= 5) {
+                 // Check regular straight
+                for (let i = 0; i <= straightRanks.length - 5; i++) {
+                    if (straightRanks[i + 4] === straightRanks[i] + 4) {
+                        isStraight = true;
+                        // Grab the 5 sequential ranks for tie-breaking, highest rank first
+                        straightRanks = straightRanks.slice(i, i + 5).reverse();
+                        break;
+                    }
+                }
+               
+                // Check for Ace-low straight (A, 2, 3, 4, 5) which corresponds to ranks [0, 1, 2, 3, 12]
+                if (!isStraight && straightRanks.includes(0) && straightRanks.includes(1) && straightRanks.includes(2) && straightRanks.includes(3) && straightRanks.includes(12)) {
+                    isStraight = true;
+                    // Order for scoring: 5, 4, 3, 2, A -> [3, 2, 1, 0, 12] in descending order
+                    straightRanks = [3, 2, 1, 0, 12];
+                }
+            } else {
+                 straightRanks = [];
+            }
+           
+            // 4. Determine Rank and Kicker/Tiebreaker Ranks
+            let handRank = HAND_RANKINGS[9];
+            let handValues = ranks.slice().reverse(); // Default to highest card first
+
+
+            if (counts[0] === 5) { handRank = HAND_RANKINGS[0]; } // Five of a Kind
+            else if (isStraight && isFlush) { handRank = HAND_RANKINGS[1]; handValues = straightRanks; } // Straight Flush
+            else if (counts[0] === 4) { handRank = HAND_RANKINGS[2]; } // Four of a Kind
+            else if (counts[0] === 3 && counts[1] === 2) { handRank = HAND_RANKINGS[3]; } // Full House
+            else if (isFlush) { handRank = HAND_RANKINGS[4]; } // Flush
+            else if (isStraight) { handRank = HAND_RANKINGS[5]; handValues = straightRanks; } // Straight
+            else if (counts[0] === 3) { handRank = HAND_RANKINGS[6]; } // Three of a Kind
+            else if (counts[0] === 2 && counts[1] === 2) { handRank = HAND_RANKINGS[7]; } // Two Pair
+            else if (counts[0] === 2) { handRank = HAND_RANKINGS[8]; } // Pair
+
+
+            return { ...handRank, handValues };
+        }
+
+
+        /**
+         * Evaluates a 7-card hand (2 hole + 5 community) to find the best 5-card hand.
+         * @param {Array<Object>} allCards - The 7 card objects.
+         * @returns {Object} { handRank: HAND_RANKINGS entry, bestHandValues: Array<number> (best 5 card values sorted desc) }
+         */
+        function evaluateHoldEmHand(allCards) {
+            // 1. Generate all C(7, 5) = 21 combinations
+            const allCombinations = combinations(allCards, 5);
+           
+            let bestRankIndex = 10; // Start worse than the worst rank (9)
+            let bestResult = HAND_RANKINGS[9];
+            let bestHandValues = [];
+
+
+            for (const combo of allCombinations) {
+                const result = evaluateFiveCardHand(combo);
+                const currentRankIndex = result.rank;
+
+
+                // 2. Compare Ranks
+                if (currentRankIndex < bestRankIndex) {
+                    // Found a strictly better rank
+                    bestRankIndex = currentRankIndex;
+                    bestResult = result;
+                    bestHandValues = result.handValues;
+                } else if (currentRankIndex === bestRankIndex) {
+                    // Tie in rank: perform high-card comparison (kicker logic)
+                    let isBetter = false;
+                    for (let i = 0; i < result.handValues.length; i++) {
+                        if (result.handValues[i] > bestHandValues[i]) {
+                            isBetter = true;
+                            break;
+                        } else if (result.handValues[i] < bestHandValues[i]) {
+                            isTie = false;
+                            break;
+                        }
+                    }
+
+
+                    if (isBetter) {
+                        bestResult = result;
+                        bestHandValues = result.handValues;
+                    }
+                }
+            }
+           
+            // Return the best found rank and its 5 primary card values for tie-breaking
+            return { handRank: bestResult, bestHandValues };
+        }
+
+
+        // --- FIREBASE AND MULTIPLAYER LOGIC ---
+
+
+        function initDomElements() {
+            setupContainer = document.getElementById('setup-container');
+            gameContainer = document.getElementById('game-container');
+            playersContainer = document.getElementById('players-container');
+            statusMessage = document.getElementById('status-message');
+            gameIdInput = document.getElementById('game-id-input');
+            userNameInput = document.getElementById('user-name-input');
+            drawButton = document.getElementById('draw-button');
+            resetButton = document.getElementById('reset-button');
+           
+            authStatusDisplay = document.getElementById('auth-status');
+            userIdDisplay = document.getElementById('user-id-display');
+            currentGameIdDisplay = document.getElementById('current-game-id');
+            communityCardsContainer = document.getElementById('community-cards-container');
+        }
+
+
+        async function initFirebase() {
+            try {
+                if (Object.keys(firebaseConfig).length === 0) {
+                    throw new Error("Firebase configuration is missing or empty.");
+                }
+
+
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+               
+                authStatusDisplay.textContent = 'Authenticating...';
+               
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+               
+                userId = auth.currentUser.uid;
+                userIdDisplay.textContent = userId;
+                authStatusDisplay.textContent = 'Ready!';
+            } catch (error) {
+                console.error("Firebase Initialization Error:", error);
+                if (authStatusDisplay) {
+                    authStatusDisplay.textContent = 'Error initializing Firebase. Check console.';
+                }
+            }
+        }
+
+
+        async function createGame() {
+            gameId = gameIdInput.value.toUpperCase().trim();
+            userName = userNameInput.value.trim();
+
+
+            if (!gameId || gameId.length < 4) {
+                alertUser("Game ID must be 4 characters long.");
+                return;
+            }
+            if (!userName) {
+                alertUser("Please enter your Ice Cream Name.");
+                return;
+            }
+
+
+            const gamePath = `artifacts/${appId}/public/data/iceCreamGames/${gameId}`;
+            const gameRef = doc(db, gamePath);
+           
+            const gameDoc = await getDoc(gameRef);
+
+
+            if (gameDoc.exists()) {
+                alertUser(`Game ID ${gameId} already exists. Try joining or choose a different ID.`);
+                return;
+            }
+
+
+            try {
+                const initialGameState = {
+                    players: {
+                        [userId]: { name: userName, hand: null, result: null, isHost: true }
+                    },
+                    communityCards: null,
+                    status: 'lobby', // 'lobby' -> 'dealing' -> 'finished'
+                    stage: 'preflop', // 'preflop' -> 'flop' -> 'turn' -> 'river' -> 'showdown'
+                    dealCount: 0,
+                    winner: null,
+                    lastUpdated: Date.now()
+                };
+                await setDoc(gameRef, initialGameState);
+                startGameListener(gameId);
+            } catch (error) {
+                console.error("Error creating game:", error);
+                alertUser("Failed to create game. Check console for details.");
+            }
+        }
+
+
+        async function joinGame() {
+            gameId = gameIdInput.value.toUpperCase().trim();
+            userName = userNameInput.value.trim();
+
+
+            if (!gameId || gameId.length < 4) {
+                alertUser("Game ID must be 4 characters long.");
+                return;
+            }
+            if (!userName) {
+                alertUser("Please enter your Ice Cream Name.");
+                return;
+            }
+
+
+            const gamePath = `artifacts/${appId}/public/data/iceCreamGames/${gameId}`;
+            const gameRef = doc(db, gamePath);
+
+
+            try {
+                const gameDoc = await getDoc(gameRef);
+
+
+                if (!gameDoc.exists()) {
+                    alertUser(`Game ID ${gameId} does not exist.`);
+                    return;
+                }
+
+
+                const gameState = gameDoc.data();
+
+
+                if (Object.keys(gameState.players).length >= MAX_PLAYERS) {
+                    alertUser(`Game ID ${gameId} is full (Max ${MAX_PLAYERS} players).`);
+                    return;
+                }
+               
+                const newPlayers = {
+                    ...gameState.players,
+                    [userId]: { name: userName, hand: null, result: null, isHost: false }
+                };
+
+
+                await updateDoc(gameRef, {
+                    players: newPlayers,
+                    lastUpdated: Date.now()
+                });
+
+
+                startGameListener(gameId);
+            } catch (error) {
+                console.error("Error joining game:", error);
+                alertUser("Failed to join game. Check console for details.");
+            }
+        }
+
+
+        function startGameListener(currentId) {
+            if (unsubscribe) { unsubscribe(); }
+
+
+            const gamePath = `artifacts/${appId}/public/data/iceCreamGames/${currentId}`;
+            const gameRef = doc(db, gamePath);
+            gameId = currentId;
+           
+            setupContainer.classList.add('hidden');
+            gameContainer.classList.remove('hidden');
+            currentGameIdDisplay.textContent = gameId;
+
+
+            unsubscribe = onSnapshot(gameRef, (docSnapshot) => {
+                if (docSnapshot.exists()) {
+                    const gameState = docSnapshot.data();
+                    handleGameStateChange(gameState);
+                } else {
+                    alertUser("Game room disappeared! Starting new round required.");
+                    location.reload();
+                }
+            }, (error) => {
+                console.error("Snapshot error:", error);
+                alertUser("Lost connection to game. Please check your network.");
+            });
+        }
+
+
+        /**
+         * The central handler for all game state updates.
+         */
+        function handleGameStateChange(gameState) {
+            const isHost = gameState.players[userId]?.isHost || false;
+            const playerCount = Object.keys(gameState.players).length;
+           
+            // --- Determine Next Host Action Button ---
+            let nextAction = '';
+            let buttonText = '';
+           
+            if (isHost) {
+                if (gameState.stage === 'preflop' && playerCount > 0) {
+                    nextAction = 'start';
+                    buttonText = `Deal Hole Scoops & Flop (${playerCount} players)`;
+                } else if (gameState.stage === 'flop') {
+                    nextAction = 'turn';
+                    buttonText = 'Deal Turn (4th Ingredient)';
+                } else if (gameState.stage === 'turn') {
+                    nextAction = 'river';
+                    buttonText = 'Deal River (5th Ingredient)';
+                } else if (gameState.stage === 'river') {
+                    nextAction = 'showdown';
+                    buttonText = 'Showdown! (Reveal Winner)';
+                }
+            }
+
+
+            // --- Update Status and Buttons ---
+            if (gameState.status === 'lobby') {
+                statusMessage.textContent = `Lobby: ${playerCount} player(s) ready. Host: ${gameState.players[Object.keys(gameState.players).find(id => gameState.players[id].isHost)]?.name || 'Unknown'}`;
+                drawButton.classList.add('hidden');
+                resetButton.classList.add('hidden');
+               
+                if (nextAction === 'start') {
+                    drawButton.textContent = buttonText;
+                    drawButton.onclick = () => handleHostAction('start', gameState);
+                    drawButton.classList.remove('hidden');
+                    drawButton.disabled = false;
+                }
+
+
+            } else if (gameState.status === 'dealing') {
+                statusMessage.textContent = `Current Stage: ${gameState.stage.toUpperCase()}. Waiting for host action.`;
+                resetButton.classList.add('hidden');
+
+
+                if (isHost && nextAction) {
+                    drawButton.textContent = buttonText;
+                    drawButton.onclick = () => handleHostAction(nextAction, gameState);
+                    drawButton.classList.remove('hidden');
+                    drawButton.disabled = false;
+                } else {
+                    drawButton.classList.add('hidden');
+                }
+
+
+            } else if (gameState.status === 'finished') {
+                statusMessage.textContent = gameState.winner ?
+                    `WINNER: ${gameState.winner.name} with ${gameState.winner.rankName}!` :
+                    `IT'S A TIE! Multiple players achieved the highest rank.`;
+                drawButton.classList.add('hidden');
+                if (isHost) {
+                    resetButton.classList.remove('hidden');
+                }
+            }
+           
+            // --- Render Community Cards ---
+            // Community cards are revealed based on the 'stage'
+            renderCommunityCards(gameState.communityCards, gameState.stage, gameState.status === 'finished');
+
+
+            // --- Render All Players' Hands ---
+            renderAllHands(gameState);
+        }
+
+
+        /**
+         * Host-only entry point for all game actions: Start, Turn, River, Showdown.
+         */
+        async function handleHostAction(action, gameState) {
+            const gamePath = `artifacts/${appId}/public/data/iceCreamGames/${gameId}`;
+            const gameRef = doc(db, gamePath);
+           
+            try {
+                if (action === 'start') {
+                    await dealInitialCardsAndCone(gameRef, gameState);
+                } else if (action === 'turn') {
+                    await dealNextCommunityCard(gameRef, gameState, 'turn');
+                } else if (action === 'river') {
+                    await dealNextCommunityCard(gameRef, gameState, 'river');
+                } else if (action === 'showdown') {
+                    await performShowdown(gameRef, gameState);
+                }
+            } catch (error) {
+                console.error(`Error during host action (${action}):`, error);
+                alertUser(`Failed to perform action: ${action}. Check console for error.`);
+            }
+        }
+
+
+        /**
+         * Deals the hole cards (2) and the full community cards (5), then sets stage to 'flop'.
+         */
+        async function dealInitialCardsAndCone(gameRef, gameState) {
+            // 1. Prepare Deck (52 cards)
+            let deck = [];
+            for (const suit of SUITS) {
+                for (const rank of RANKS) {
+                    deck.push({ rank, suit, value: getRankValue(rank) });
+                }
+            }
+            // Simple Fisher-Yates shuffle
+            for (let i = deck.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [deck[i], deck[j]] = [deck[j], deck[i]];
+            }
+
+
+            const players = gameState.players;
+            let playerIds = Object.keys(players);
+           
+            const requiredCards = COMMUNITY_CARD_COUNT + (playerIds.length * PLAYER_HAND_COUNT);
+            if (deck.length < requiredCards) {
+                alertUser(`Not enough cards! Need ${requiredCards} but only have ${deck.length}.`);
+                return;
+            }
+
+
+            // 2. Deal ALL 5 Community Cards immediately, but they are revealed in stages
+            let dealtCardIndex = 0;
+            const communityCards = deck.slice(dealtCardIndex, dealtCardIndex + COMMUNITY_CARD_COUNT);
+            dealtCardIndex += COMMUNITY_CARD_COUNT;
+
+
+            let newPlayerState = {};
+           
+            // 3. Deal 2 Hole Cards to each player
+            for (const id of playerIds) {
+                const holeCards = deck.slice(dealtCardIndex, dealtCardIndex + PLAYER_HAND_COUNT);
+                dealtCardIndex += PLAYER_HAND_COUNT;
+
+
+                // Save the 2 hole cards
+                newPlayerState[id] = {
+                    ...players[id],
+                    hand: holeCards,
+                    result: null, // Clear previous results
+                };
+            }
+
+
+            // 4. Update Firestore
+            await updateDoc(gameRef, {
+                players: newPlayerState,
+                communityCards: communityCards,
+                status: 'dealing',
+                stage: 'flop', // Initial reveal: 3 cards
+                dealCount: gameState.dealCount + 1,
+                winner: null,
+                lastUpdated: Date.now()
+            });
+        }
+       
+        /**
+         * Advances the stage from flop to turn, or turn to river.
+         */
+        async function dealNextCommunityCard(gameRef, gameState, nextStage) {
+            // Simply advance the stage and status (no new card needs to be dealt, as all 5 are already stored)
+            await updateDoc(gameRef, {
+                status: 'dealing',
+                stage: nextStage, // 'turn' or 'river'
+                lastUpdated: Date.now()
+            });
+        }
+
+
+        /**
+         * Finalizes the game: Evaluates all hands and determines the winner.
+         */
+        async function performShowdown(gameRef, gameState) {
+            const players = gameState.players;
+            let playerIds = Object.keys(players);
+            const communityCards = gameState.communityCards;
+           
+            let newPlayerState = {};
+            let handsToEvaluate = [];
+
+
+            // 1. Evaluate all hands now that all 7 cards are available
+            for (const id of playerIds) {
+                const holeCards = players[id].hand;
+                if (!holeCards || holeCards.length !== PLAYER_HAND_COUNT) continue;
+
+
+                const allCards = [...holeCards, ...communityCards];
+                const { handRank, bestHandValues } = evaluateHoldEmHand(allCards);
+
+
+                // Store results for winner determination
+                handsToEvaluate.push({
+                    id,
+                    name: players[id].name,
+                    result: {
+                        ...handRank,
+                        bestHandValues: bestHandValues
+                    }
+                });
+
+
+                // Update the player state with the final result
+                newPlayerState[id] = {
+                    ...players[id],
+                    result: {
+                        ...handRank,
+                        bestHandValues: bestHandValues
+                    }
+                };
+            }
+
+
+            // 2. Determine Winner
+            const winnerResult = determineWinner(handsToEvaluate);
+
+
+            // 3. Update Firestore
+            await updateDoc(gameRef, {
+                players: newPlayerState,
+                status: 'finished',
+                stage: 'showdown', // Final stage
+                winner: winnerResult,
+                lastUpdated: Date.now()
+            });
+        }
+
+
+        /**
+         * Renders the 5 community cards, revealing them based on the current stage.
+         */
+        function renderCommunityCards(communityCards, stage, finished) {
+            communityCardsContainer.innerHTML = '';
+           
+            // Determine how many cards should be face up
+            const cardsToShow = COMMUNITY_CARD_COUNT_BY_STAGE[stage] || 0;
+           
+            if (communityCards && communityCards.length === COMMUNITY_CARD_COUNT) {
+                let cardsHtml = '';
+
+
+                // Render all 5 slots
+                for (let i = 0; i < COMMUNITY_CARD_COUNT; i++) {
+                    const card = communityCards[i];
+                    // Reveal the card if its index is less than the cardsToShow count
+                    const revealed = i < cardsToShow;
+                   
+                    // All cards are flipped face up in the 'finished' state
+                    cardsHtml += createCardElement(card, finished || revealed);
+                }
+                communityCardsContainer.innerHTML = cardsHtml;
+            } else {
+                // Show 5 card backs in lobby/before initial deal
+                const blankCardsHtml = Array(COMMUNITY_CARD_COUNT).fill({ rank: 'A', suit: 'Club' }).map(card => createCardElement(card, false)).join('');
+                communityCardsContainer.innerHTML = blankCardsHtml;
+            }
+        }
+
+
+
+
+        /**
+         * Renders all players' hands (2 hole cards).
+         */
+        function renderAllHands(gameState) {
+            playersContainer.innerHTML = '';
+           
+            const playerIds = Object.keys(gameState.players);
+           
+            playerIds.sort((a, b) => {
+                const playerA = gameState.players[a];
+                const playerB = gameState.players[b];
+                if (playerA.isHost !== playerB.isHost) return playerB.isHost ? 1 : -1;
+                return playerA.name.localeCompare(playerB.name);
+            });
+
+
+            let columns = 1;
+            if (playerIds.length >= 5) columns = 3;
+            else if (playerIds.length >= 3) columns = 2;
+           
+            playersContainer.style.gridTemplateColumns = `repeat(${columns}, 1fr)`;
+
+
+
+
+            for (const id of playerIds) {
+                const player = gameState.players[id];
+                const isWinner = gameState.winner && (gameState.winner.id === id || gameState.winner.id === 'TIE');
+                const isMe = id === userId;
+               
+                const result = player.result;
+                const hand = player.hand; // These are the 2 hole cards
+
+
+                let handHTML = '';
+                let handColorClass = 'border-chocolate/50';
+               
+                // Hole cards are revealed only when the status is 'finished' OR if it's "you" viewing your own hand.
+                const cardsRevealed = gameState.status === 'finished' || isMe;
+               
+                // Displaying Hand (2 Hole Cards)
+                if (hand && hand.length === PLAYER_HAND_COUNT) {
+                    const cardsHtml = hand.map(card => createCardElement(card, cardsRevealed)).join('');
+                    handHTML = `<div class="flex justify-center gap-2">${cardsHtml}</div>`;
+                    handColorClass = isMe ? 'border-blue-500 ring-2 ring-blue-500' : 'border-chocolate/50';
+                } else {
+                    // Show 2 card backs in lobby
+                    const blankCardsHtml = Array(PLAYER_HAND_COUNT).fill({ rank: 'A', suit: 'Club' }).map(card => createCardElement(card, false)).join('');
+                    handHTML = `<div class="flex justify-center gap-2">${blankCardsHtml}</div>`;
+                }
+
+
+                // Displaying Result
+                let resultBoxHTML = '';
+                if (gameState.status === 'finished' && result) {
+                    const boxClass = isWinner ? 'bg-yellow-300 shadow-xl ring-4 ring-yellow-500' : 'bg-vanilla shadow-md';
+                    const nameColor = isWinner ? 'text-cherry font-extrabold' : 'text-chocolate';
+
+
+                    resultBoxHTML = `
+                        <div class="mt-3 p-3 rounded-lg ${boxClass}">
+                            <p class="text-sm text-center font-semibold ${nameColor}">${result.name}</p>
+                            <p class="text-xs text-center text-chocolate/70">${result.poker} (Best 5/7)</p>
+                        </div>
+                    `;
+                    handColorClass = isWinner ? 'border-yellow-500 ring-4 ring-yellow-500' : 'border-chocolate';
+                }
+
+
+                const playerCard = `
+                    <div class="player-hand-container ${handColorClass}">
+                        <h4 class="text-lg font-bold ${isMe ? 'text-cherry' : 'text-chocolate'} mb-2 text-center">
+                            ${player.name} ${isMe ? '(You)' : ''} ${player.isHost ? '👑' : ''}
+                        </h4>
+                        ${handHTML}
+                        ${resultBoxHTML}
+                    </div>
+                `;
+                playersContainer.innerHTML += playerCard;
+            }
+        }
+
+
+
+
+        function createCardElement(card, flipped) {
+            const suitSymbol = SUIT_SYMBOLS[card.suit];
+            const suitColorClass = SUIT_COLORS[card.suit];
+            const flippedClass = flipped ? 'flipped' : '';
+           
+            return `
+                <div class="card ${flippedClass} select-none">
+                    <div class="card-inner">
+                        <!-- Card Back -->
+                        <div class="card-face card-back flex justify-center items-center">
+                            <span class="text-white text-2xl font-bold">SCOOP</span>
+                        </div>
+
+
+                        <!-- Card Front -->
+                        <div class="card-face card-front ${suitColorClass} border-chocolate">
+                            <!-- Top Left Indicator -->
+                            <div class="flex flex-col items-start w-full">
+                                <span class="rank-text">${card.rank}</span>
+                                <span class="text-lg">${suitSymbol}</span>
+                            </div>
+
+
+                            <!-- Center Content (Ingredient Name) -->
+                            <div class="flex flex-col items-center justify-center text-center p-1 flex-grow">
+                                <span class="suit-text font-extrabold text-sm">${RANK_LABELS[card.rank]}</span>
+                            </div>
+                           
+                            <!-- Removed Bottom Right Indicator (to clean up card design) -->
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+       
+        // --- DEALING AND WINNER LOGIC ---
+
+
+        /**
+         * Compares all hands based on poker rank and then best 5-card values.
+         */
+        function determineWinner(evaluatedHands) {
+            if (evaluatedHands.length === 0) return null;
+
+
+            let bestRank = 10; // Rank index 0 is best, 9 is worst.
+            let winnerCandidates = [];
+
+
+            for (const { id, name, result } of evaluatedHands) {
+                const currentRank = result.rank;
+
+
+                if (currentRank < bestRank) {
+                    // New best rank found, reset candidates
+                    bestRank = currentRank;
+                    winnerCandidates = [{ id, name, rankName: result.name, values: result.bestHandValues }];
+                } else if (currentRank === bestRank) {
+                    // Tied with current best rank, now compare card values (kickers)
+                    const currentValues = result.bestHandValues;
+                    const bestValues = winnerCandidates[0].values;
+                   
+                    let isBetter = false;
+                    let isTie = true;
+
+
+                    for (let i = 0; i < FINAL_HAND_SIZE; i++) {
+                        if (currentValues[i] > bestValues[i]) {
+                            isBetter = true;
+                            isTie = false;
+                            break;
+                        } else if (currentValues[i] < bestValues[i]) {
+                            isTie = false;
+                            break;
+                        }
+                    }
+
+
+                    if (isBetter) {
+                        // Found a higher-kicker hand
+                        winnerCandidates = [{ id, name, rankName: result.name, values: currentValues }];
+                    } else if (isTie) {
+                        // Perfect tie (split pot)
+                        winnerCandidates.push({ id, name, rankName: result.name, values: currentValues });
+                    }
+                }
+            }
+           
+            // Final determination
+            if (winnerCandidates.length === 1) {
+                return winnerCandidates[0];
+            } else if (winnerCandidates.length > 1) {
+                // Multiple players split the pot
+                return { id: 'TIE', name: winnerCandidates.map(c => c.name).join(', '), rankName: winnerCandidates[0].rankName };
+            }
+            return null;
+        }
+
+
+
+
+        async function resetGame() {
+            // Placeholder for custom confirmation dialog
+            if (statusMessage) {
+                statusMessage.textContent = "Resetting game...";
+                statusMessage.classList.add('bg-yellow-200');
+            }
+            console.warn("Reset requested. Proceeding with game reset.");
+
+
+            const gamePath = `artifacts/${appId}/public/data/iceCreamGames/${gameId}`;
+            const gameRef = doc(db, gamePath);
+           
+            try {
+                const gameDoc = await getDoc(gameRef);
+                const gameState = gameDoc.data();
+               
+                let newPlayers = {};
+                for (const id in gameState.players) {
+                    newPlayers[id] = {
+                        ...gameState.players[id],
+                        hand: null,
+                        result: null,
+                    }
+                }
+
+
+                await updateDoc(gameRef, {
+                    players: newPlayers,
+                    communityCards: null, // Clear community cards on reset
+                    status: 'lobby',
+                    stage: 'preflop', // Back to start
+                    winner: null,
+                    lastUpdated: Date.now()
+                });
+               
+                if (statusMessage) {
+                    statusMessage.classList.remove('bg-yellow-200', 'bg-red-200');
+                }
+
+
+            } catch (error) {
+                console.error("Error resetting game:", error);
+                alertUser("Failed to reset game. Check console for details.");
+            }
+        }
+
+
+        function alertUser(message) {
+            console.warn("User Alert:", message);
+            const box = statusMessage || authStatusDisplay;
+            if (box) {
+                box.textContent = message;
+                box.classList.add('bg-red-200');
+                setTimeout(() => box.classList.remove('bg-red-200'), 2000);
+            } else {
+                window.alert(message);
+            }
+        }
+
+
+
+
+        document.addEventListener('DOMContentLoaded', () => {
+            initDomElements();
+            initFirebase();
+        });
+    </script>
+
+
+</body>
+</html>
+
+
+
